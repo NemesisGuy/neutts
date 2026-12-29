@@ -240,6 +240,13 @@ if(NEUTTS_CLI)
     endif()
 endif()
 
+# ONNX port verification harness (fork-only; not part of upstream builds).
+option(NEUTTS_DECODER_HARNESS "decoder-only reference tool (onnx_port/)" OFF)
+if(NEUTTS_DECODER_HARNESS)
+    add_executable(decoder-harness ../onnx_port/decoder_harness.cpp)
+    target_link_libraries(decoder-harness PRIVATE neutts_engine)
+endif()
+
 if(NEUTTS_SHARED)
     include(GNUInstallDirs)
     install(TARGETS neutts RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}

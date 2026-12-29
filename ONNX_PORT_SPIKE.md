@@ -93,14 +93,20 @@ Done:
 - Sanity: structured latents → speech-like output (lag-1 autocorr 0.98,
   centroid ~1.4 kHz); random latents → quiet mush (expected).
 
-Open gate (needs native reference IO):
-- Torch-vs-native decoder SNR on identical latents **not yet measured**.
-  The wheel DLL exports only the public C API (no latent taps), and building
-  a decoder harness needs clang-cl (CMake fatals on MSVC; clang-cl not
-  installed on this machine). Options: `winget install LLVM.LLVM`, build
-  `neutts_engine` + harness in this fork, dump latents→audio pairs, SNR-gate.
-- Until then: **do not treat the ONNX decoder as verified.** Native remains
-  the shipping path in VibeType (`core/neutts_engine.py`).
+Gate PASSED (2026-12-29, later): clang-cl installed via winget (LLVM 23.1.7),
+`decoder-harness` built (Ninja generator; VS ClangCL toolset integration is
+unavailable, so explicit compilers + VsDevCmd env). Native-vs-torch on
+identical latents (seed-fixed):
+- latent_in z: SNR 130.7 dB; inp: 101.2 dB
+- pre-transformer xin: SNR 53.0 dB
+- transformer out: SNR 37.9 dB (48 frames) / 40.5 dB (375 frames)
+- **audio: SNR 37.5 dB, corr 0.9999** (residual = Q8_0 dequant vs native
+  quantized matmul paths; perceptually identical)
+Three bugs found & fixed during bisection: (1) overlap-add flatten order
+(ggml t-major), (2) stage upsample reshape axis order (cout fastest),
+(3) FFN gate is SiLU not GELU. ONNX re-export parity: max|diff| 8.8e-07.
+Remaining decode path work: streaming/stateful export (Phase 1b) if chunked
+decoding is needed; batch graph already serves grouped playback.
 
 ## 4. What I would NOT do
 

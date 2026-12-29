@@ -59,6 +59,14 @@ public:
 
     void decode_cpu(neurun::Compute & c, State & st, const float * in, int n, float * audio, int chunk) const;
 
+    // Fork-only debug: run ONLY the transformer (latent_in output -> x stream).
+    // Used by onnx_port/decoder_harness.cpp to bisect torch-vs-native drift.
+    void transformer_debug(neurun::Compute & c, State & st, const float * in, int n, float * xout) const;
+
+    // Fork-only debug: inp proj + x2 overlap-add upsample only (pre-transformer x).
+    // mode 0 = io.overlap path (production), mode 1 = manual overlap_add test.
+    void input_upsample_debug(neurun::Compute & c, const float * in, int n, float * xout, int mode) const;
+
     int samples_per_frame() const { return spf_; }
     int sample_rate() const { return sr_; }
 

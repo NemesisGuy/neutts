@@ -351,6 +351,50 @@ void Decoder::warm_up(neurun::Compute & c, State & st, const float * in, int n, 
     seanet_frames(c, st, x.data() + (size_t) 2 * first * dim_, k, audio.data(), chunk);
 }
 
+void Decoder::transformer_debug(neurun::Compute & c, State & st, const float * in, int n, float * xout) const {
+    // Batch path, same as decode_cpu with framewise=false, pad=false.
+    transformer(c, st, in, n, false, xout, false);
+}
+
+void Decoder::input_upsample_debug(neurun::Compute & c, const float * in, int n, float * xout, int mode) const {
+    // Replicates transformer() lines 700-706 exactly (mode 0).
+    const size_t es = sizeof(float);
+    const int T2 = 2 * n;
+    ggml_context * ctx = c.graph_ctx(MAX_GRAPH_NODES);
+    ggml_cgraph * gf = ggml_new_graph_custom(ctx, MAX_GRAPH_NODES, false);
+    StateIO io(ctx, gf, false);
+    ggml_tensor * inT = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, d_, n);
+    ggml_set_input(inT);
+    ggml_tensor * x = ggml_add(ctx, neurun::mul_mat_f32(ctx, inp_w_, inT), inp_b_);
+    ggml_set_output(x);  // fork debug: pre-overlap dump (read via graph output)
+    ggml_build_forward_expand(gf, x);
+    ggml_tensor * Z3 = ggml_mul(ctx, ggml_repeat_4d(ctx, ggml_reshape_3d(ctx, x, dim_, 1, n), dim_, 4, n, 1),
+                                ggml_reshape_3d(ctx, up_w_, dim_, 4, 1));
+    std::vector<float> tail((size_t) 2 * dim_, 0.0f);
+    ggml_tensor * y = nullptr;
+    if (mode == 0) {
+        y = io.overlap(Z3, dim_, 2, n, tail, up_b_);
+    } else {
+        // Manual overlap-add via ops::overlap_add with zero tail input tensor.
+        ggml_tensor * prev = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, dim_, 2);
+        ggml_set_input(prev);
+        y = ops::overlap_add(ctx, Z3, prev, up_b_);
+        // prev is all-zero by construction (we never set it); backend memory is
+        // zero-initialised for fresh allocs in practice on this path.
+    }
+    ggml_set_output(y);
+    ggml_build_forward_expand(gf, y);
+    io.alloc(c.backend());
+    c.alloc(gf);
+    ggml_backend_tensor_set(inT, in, 0, (size_t) d_ * n * es);
+    io.set();
+    c.run(gf);
+    ggml_backend_tensor_get(y, xout, 0, (size_t) dim_ * T2 * es);
+    // Fork debug: also dump pre-overlap x ([dim, n] ggml layout) right after y.
+    ggml_backend_tensor_get(x, xout + (size_t) dim_ * T2, 0, (size_t) dim_ * n * es);
+    (void) tail;
+}
+
 void Decoder::decode_cpu(neurun::Compute & c, State & st, const float * in, int n, float * audio, int chunk) const {
     while (n > 0) {
         const bool full = cached(st) == window_ - 1;

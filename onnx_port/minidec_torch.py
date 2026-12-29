@@ -77,7 +77,9 @@ def overlap_add(z, tail, bias):
     out = torch.cat(parts, dim=-1) if t > 1 else first.unsqueeze(-1)
     if bias is not None:
         out = out + bias.view(1, -1, 1, 1)
-    out = out.reshape(z.shape[0], z.shape[1], r * t)
+    # ggml output layout is [C, r*T] with t-major flattening: (t, i) at t*r+i.
+    # Our tensor is [B, C, r, T] -> permute to [B, C, T, r] before flattening.
+    out = out.permute(0, 1, 3, 2).reshape(z.shape[0], z.shape[1], r * t)
     return out, z[:, :, r:, -1]
 
 
@@ -143,7 +145,9 @@ class Stage(nn.Module):
         x = snake(x, self.act_alpha, self.act_inv)  # [B, cin, T]
         z = F.linear(x.transpose(1, 2), self.up_w)  # [B, T, 2*r*cout]
         b, t = z.shape[0], z.shape[1]
-        z3 = z.view(b, t, self.cout, 2 * self.r).permute(0, 2, 3, 1).contiguous()
+        # ggml reshape [cout, 2r, T]: flat index within t is c + cout*j
+        # (cout fastest), NOT c*2r + j. View as [B, T, 2r, cout] then permute.
+        z3 = z.view(b, t, 2 * self.r, self.cout).permute(0, 3, 2, 1).contiguous()
         tail = torch.zeros(b, self.cout, self.r, dtype=z3.dtype, device=z3.device)
         x, _ = overlap_add(z3, tail, self.up_b)
         for block in self.res:
@@ -185,7 +189,8 @@ class TFBlock(nn.Module):
         a = torch.matmul(attn, vh).transpose(1, 2).reshape(b, t2, self.dim)
         x = x + F.linear(a, self.o) * self.ls1
         h = rms_norm(x, self.n2)
-        gu = F.gelu(F.linear(h, self.w1g), approximate="tanh") * F.linear(h, self.w1u)
+        # C++ line 744: ggml_silu(w1g) * w1u  (SiLU-gated FFN, NOT GELU)
+        gu = F.silu(F.linear(h, self.w1g)) * F.linear(h, self.w1u)
         x = x + F.linear(gu, self.w2) * self.ls2
         return x
 
@@ -225,6 +230,29 @@ class MiniDec(nn.Module):
         z = F.linear(y, self.winv)
         inp = (F.linear(z, self.w_rvq) - self.nmean) / self.nstd
         return z, inp
+
+    def transformer_batch(self, inp):
+        """Transformer-only forward (for native bisection). inp [B,n,512] ->
+        x [B, 2n, dim] (returned in [B, dim, 2n] ggml layout when .tf_dump)."""
+        b, n, _ = inp.shape
+        x = F.linear(inp, self.inp_w) + self.inp_b
+        xf = x.permute(0, 2, 1)
+        factor = self.up_w.view(1, self.DIM, 4)
+        z3 = xf.unsqueeze(2) * factor.unsqueeze(-1)
+        tail = torch.zeros(b, self.DIM, 2, dtype=x.dtype, device=x.device)
+        x, _ = overlap_add(z3, tail, self.up_b)
+        x = x.permute(0, 2, 1)
+        t2 = 2 * n
+        pos = torch.arange(t2, device=x.device)
+        idx = torch.arange(t2, device=x.device)
+        diff = idx.unsqueeze(1) - idx.unsqueeze(0)
+        mask = torch.where((diff >= 0) & (diff < self.WINDOW),
+                           torch.zeros((), dtype=x.dtype, device=x.device),
+                           torch.full((), float("-inf"), dtype=x.dtype, device=x.device))
+        for block in self.blocks:
+            x = block(x, pos, mask)
+        x = rms_norm(x, self.tf_norm)
+        return x
 
     def forward(self, y):
         b, n, _ = y.shape
