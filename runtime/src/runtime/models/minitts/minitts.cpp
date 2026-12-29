@@ -2045,6 +2045,67 @@ std::vector<float> Generator::text_attention(const std::vector<int32_t> & prefix
 
 constexpr int FB = 4;
 
+// Fork-only debug (onnx_port verification): replicate run()'s CPU prefill
+// head — branches c/v appended up to the ref-gap split (e+1 voice-stream
+// elements), no CoreML, no ahead computation, no trace. Mutates its OWN
+// branch caches (c_/v_ reset first); call on a fresh Generator.
+std::pair<std::vector<float>, std::vector<float>> Generator::prefill_head_debug(
+    const Prompt & pr, const Voice & voice, int * out_e) {
+    const HParams & hp = m_.hp;
+    const Settings & S = m_.settings;
+    const int X = hp.xdim, Z = hp.z_dim;
+    std::vector<float> rx = voice.x;
+    if ((int) rx.size() != voice.frames * X) {
+        rx.resize((size_t) voice.frames * X);
+        x_of_y(voice.y.data(), voice.frames, rx.data());
+    }
+    const bool timed = std::any_of(voice.stream.begin(), voice.stream.end(),
+                                   [](int32_t c) { return c >= 0; });
+    const bool use_t = S.text != 1.0, use_v = S.voice != 0.0;
+    std::vector<Elem> head_c, head_t;
+    for (const int32_t id : pr.prefix) { head_c.push_back({id, nullptr}); head_t.push_back({id, nullptr}); }
+    for (const int32_t id : pr.text) head_c.push_back({id, nullptr});
+    head_c.push_back({Elem::BOS_IN, nullptr});
+    head_t.push_back({Elem::BOS_IN, nullptr});
+    std::vector<Elem> head_v = head_c;
+    int e = -1;
+    if (S.ref_gap && timed)
+        for (int i = 0; i < (int) voice.stream.size(); ++i)
+            if (voice.stream[i] >= END0 && voice.stream[i] < DUR0) e = i;
+    const int upto = e >= 0 ? e + 1 : (int) voice.stream.size();
+    std::vector<Elem> ec = head_c, et = head_t;
+    int fi = 0;
+    auto stream_elems = [&](const std::vector<int32_t> & st, int from, int to, int & fi2,
+                            std::vector<Elem> & out) {
+        for (int i = from; i < to; ++i) {
+            if (st[i] == -1) out.push_back({Elem::FRAME_IN, &rx[(size_t) fi2++ * X]});
+            else out.push_back({hp.ev0 + st[i], nullptr});
+        }
+    };
+    stream_elems(voice.stream, 0, upto, fi, ec);
+    if (use_t) stream_elems(voice.stream, 0, upto, fi, et);
+    const int cap = (int) head_c.size() + (int) voice.stream.size() + 4 * pr.max_frames + 8;
+    c_->reset(cap, (int) ec.size() + 32, 0);
+    if (use_v) v_->reset(cap, (int) head_v.size() + 32, 0);
+    if (use_t) t_->reset(cap, (int) et.size() + 32, 0);
+    v_->share_prompt(use_v && m_.quantized ? c_.get() : nullptr, (int) head_v.size());
+    std::vector<float> zc(Z), zv(Z), zt(Z);
+    std::vector<Seg> segs;
+    segs.push_back({c_.get(), ec.data(), (int) ec.size(), zc.data()});
+    if (use_v && m_.quantized) {
+        segs.back().share = v_.get();
+        segs.back().share_n = (int) head_v.size();
+        segs.back().share_z = zv.data();
+    } else if (use_v) {
+        segs.push_back({v_.get(), head_v.data(), (int) head_v.size(), zv.data()});
+    }
+    if (use_t) segs.push_back({t_.get(), et.data(), (int) et.size(), zt.data()});
+    Branch::append(m_, compute_, segs.data(),
+                   (int) segs.size(), nullptr, "mtts.debug.prefill");
+    if (out_e) *out_e = e;
+    return {zc, zv};
+}
+
 void Generator::x_of_y(const float * y, int n, float * x) {
     const int X = m_.hp.xdim, Y = 512;
     const float * mean = fdata(m_.fr_mean), * dt = fdata(m_.fr_down_t);

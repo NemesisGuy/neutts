@@ -247,6 +247,8 @@ if(NEUTTS_DECODER_HARNESS)
     target_link_libraries(decoder-harness PRIVATE neutts_engine)
     add_executable(tokenizer-harness ../onnx_port/tokenizer_harness.cpp)
     target_link_libraries(tokenizer-harness PRIVATE neutts_engine)
+    add_executable(backbone-harness ../onnx_port/backbone_harness.cpp)
+    target_link_libraries(backbone-harness PRIVATE neutts_engine)
 endif()
 
 if(NEUTTS_SHARED)

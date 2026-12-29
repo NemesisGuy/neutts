@@ -202,6 +202,12 @@ public:
 
     void prepare(Voice & v);
 
+    // Fork-only debug: CPU prefill head only (branches c/v up to the ref-gap
+    // split point e+1). Dumped for torch parity checks in onnx_port/.
+    // Returns {zc, zv} (128 floats each) and sets *out_e to the split index.
+    std::pair<std::vector<float>, std::vector<float>> prefill_head_debug(
+        const Prompt & p, const Voice & v, int * out_e);
+
     std::vector<float> text_attention(const std::vector<int32_t> & prefix, const std::vector<int32_t> & text,
                                       const float * x, int n, const std::vector<std::pair<int, int>> & heads);
 

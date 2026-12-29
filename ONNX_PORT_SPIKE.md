@@ -108,6 +108,28 @@ Three bugs found & fixed during bisection: (1) overlap-add flatten order
 Remaining decode path work: streaming/stateful export (Phase 1b) if chunked
 decoding is needed; batch graph already serves grouped playback.
 
+## 3c. Phase 2 progress (2026-12-29): backbone torch twin VERIFIED
+
+Built `onnx_port/minibackbone_torch.py` + `backbone_harness.cpp`
+(prefill2/trace modes, fork debug `prefill_head_debug`) +
+`mt19937_64.py` (MSVC-exact RNG replica — MSVC tempering t=37 differs
+from canonical MT19937-64; verified bit-exact vs MSVC C++).
+
+Gates (identical inputs, native vs torch):
+- Prefill zc/zv: SNR 36.1 / 39.5 dB, corr 0.9999
+- Event logits given identical z: SNR 139–149 dB
+- Flow head (given zg + replica eps): corr 0.99994
+- **Full free-running generation (seed 0): 112 steps both, same EOS,
+  final frames corr 0.9926 @ 18.3 dB** (residual = Q8 dequant noise
+  accumulation flipping near-tie event draws; mechanics exact)
+Bugs found by bisection: AdaLN scale is `scale_raw + 1` (ggml_scale_bias
+1.0/1.0), backbone FFN is GELU-tanh single-projection (decoder's SiLU gate
+is decoder-only), backbone norms are LayerNorm (decoder uses RMSNorm).
+
+Phase 3 (remaining): ONNX export of backbone (prefill + step graphs with
+KV state manifest, flow head), voice-encoder export for cloning,
+integration into VibeType behind the existing NeuTTS provider config.
+
 ## 4. What I would NOT do
 
 - Don't port all 9 languages up front (Japanese needs the 107 MB Open JTalk
