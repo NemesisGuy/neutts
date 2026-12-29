@@ -245,6 +245,8 @@ option(NEUTTS_DECODER_HARNESS "decoder-only reference tool (onnx_port/)" OFF)
 if(NEUTTS_DECODER_HARNESS)
     add_executable(decoder-harness ../onnx_port/decoder_harness.cpp)
     target_link_libraries(decoder-harness PRIVATE neutts_engine)
+    add_executable(tokenizer-harness ../onnx_port/tokenizer_harness.cpp)
+    target_link_libraries(tokenizer-harness PRIVATE neutts_engine)
 endif()
 
 if(NEUTTS_SHARED)
