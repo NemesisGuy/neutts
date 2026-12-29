@@ -80,6 +80,28 @@ Core C++ is **8,697 lines** (`minitts.cpp` 2,896; `minidec.cpp` 926;
 Ship licence text + modified-file notices (§4b), or keep user-downloads-
 originals. Voice encoder is Apache-2.0 (cleanest part).
 
+## 3b. Phase 1a progress (2026-12-29)
+
+Done:
+- `onnx_port/minidec_torch.py` — full PyTorch re-implementation of `minidec`
+  (latent_in, input x2 overlap-add, 2-layer transformer w/ sliding-window
+  mask + half-split RoPE, SEANet 4 stages [8,6,5,4], causal convs).
+  GGUF loader dequantizes Q8_0 transformer mats; convs are F32 in-file.
+- `onnx_port/export_minidec.py` — batch ONNX export (375 frames fixed).
+  **Torch↔ONNX parity: max|diff| 4.5e-08** (fp32 graph, 46 MB).
+  Golden reference tensors saved (`onnx_port/out/golden_ref.npz`, gitignored).
+- Sanity: structured latents → speech-like output (lag-1 autocorr 0.98,
+  centroid ~1.4 kHz); random latents → quiet mush (expected).
+
+Open gate (needs native reference IO):
+- Torch-vs-native decoder SNR on identical latents **not yet measured**.
+  The wheel DLL exports only the public C API (no latent taps), and building
+  a decoder harness needs clang-cl (CMake fatals on MSVC; clang-cl not
+  installed on this machine). Options: `winget install LLVM.LLVM`, build
+  `neutts_engine` + harness in this fork, dump latents→audio pairs, SNR-gate.
+- Until then: **do not treat the ONNX decoder as verified.** Native remains
+  the shipping path in VibeType (`core/neutts_engine.py`).
+
 ## 4. What I would NOT do
 
 - Don't port all 9 languages up front (Japanese needs the 107 MB Open JTalk

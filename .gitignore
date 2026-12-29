@@ -4,6 +4,10 @@
 # Emacs
 *~
 
+# ONNX port workspace (local exporter venv + generated graphs/goldens)
+.venv_onnx/
+onnx_port/out/
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
